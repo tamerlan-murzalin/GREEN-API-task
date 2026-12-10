@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GREEN-API Test</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+    }
+
+    body {
+      margin: 0;
+      padding: 32px 16px;
+      background-color: #f7f9fb;
+      color: #222;
+    }
+
+    .container {
+      max-width: 900px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 320px 1fr;
+      gap: 32px;
+      background: #fff;
+      padding: 28px;
+      border-radius: 10px;
+      border: 1px solid #e2e8f0;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
+    }
+
+    .controls {
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    .group {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    input,
+    textarea,
+    button {
+      width: 100%;
+      padding: 10px 12px;
+      font-size: 14px;
+      border-radius: 6px;
+      border: 1px solid #cbd5e1;
+      outline: none;
+    }
+
+    input:focus,
+    textarea:focus {
+      border-color: #2ea44f;
+    }
+
+    textarea {
+      resize: vertical;
+    }
+
+    button {
+      background-color: #f8fafc;
+      color: #1e293b;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color 0.15s, border-color 0.15s;
+    }
+
+    button:hover {
+      background-color: #eef2f6;
+      border-color: #94a3b8;
+    }
+
+    button:active {
+      background-color: #e2e8f0;
+    }
+
+    button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    .response-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .response-panel label {
+      font-size: 15px;
+      font-weight: 600;
+    }
+
+    #responseOutput {
+      flex: 1;
+      min-height: 460px;
+      background-color: #fcfdfe;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13px;
+      line-height: 1.5;
+      color: #0f172a;
+      resize: none;
+    }
+
+    @media (max-width: 720px) {
+      .container {
+        grid-template-columns: 1fr;
+      }
+
+      #responseOutput {
+        min-height: 260px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- Левая колонка: параметры и методы -->
+    <div class="controls">
+      <div class="group">
+        <input id="idInstance" type="text" placeholder="idInstance" autocomplete="off" />
+        <input id="apiTokenInstance" type="text" placeholder="ApiTokenInstance" autocomplete="off" />
+      </div>
+
+      <div class="group">
+        <button type="button" onclick="getSettings()">getSettings</button>
+        <button type="button" onclick="getStateInstance()">getStateInstance</button>
+      </div>
+
+      <div class="group">
+        <input id="msgPhone" type="text" placeholder="77771234567" />
+        <textarea id="msgText" rows="3" placeholder="Hello World!"></textarea>
+        <button type="button" onclick="sendMessage()">sendMessage</button>
+      </div>
+
+      <div class="group">
+        <input id="filePhone" type="text" placeholder="77771234567" />
+        <input id="fileUrl" type="url" placeholder="https://my.site.com/img/horse.png" />
+        <button type="button" onclick="sendFileByUrl()">sendFileByUrl</button>
+      </div>
+    </div>
+
+    <!-- Правая колонка: ответ методов -->
+    <div class="response-panel">
+      <label for="responseOutput">Ответ:</label>
+      <textarea id="responseOutput" readonly placeholder="Здесь появится ответ API..."></textarea>
+    </div>
+  </div>
+
+  <script>
+    const responseOutput = document.getElementById('responseOutput');
+    const buttons = document.querySelectorAll('button');
+
+    function setLoading(isLoading) {
+      buttons.forEach((btn) => (btn.disabled = isLoading));
+      if (isLoading) {
+        responseOutput.value = 'Выполняется запрос...';
+      }
+    }
+
+    function showResponse(data) {
+      responseOutput.value =
+        typeof data === 'string' ? data : JSON.stringify(data, null, 2);
+    }
+
+    function getCredentials() {
+      const idInstance = document.getElementById('idInstance').value.trim();
+      const apiTokenInstance = document.getElementById('apiTokenInstance').value.trim();
+
+      if (!idInstance || !apiTokenInstance) {
+        showResponse({ error: 'Заполните idInstance и ApiTokenInstance' });
+        return null;
+      }
+      return { idInstance, apiTokenInstance };
+    }
+
+    function formatChatId(rawPhone) {
+      const value = rawPhone.trim();
+      if (!value) return '';
+      if (value.includes('@')) return value;
+      const digits = value.replace(/\D/g, '');
+      return digits ? `${digits}@c.us` : '';
+    }
+
+    function extractFileName(url) {
+      try {
+        const pathname = new URL(url).pathname;
+        const name = pathname.split('/').filter(Boolean).pop();
+        return name ? decodeURIComponent(name) : 'file';
+      } catch {
+        return 'file';
+      }
+    }
+
+    async function callGreenApi(methodName, httpMethod = 'GET', payload = null) {
+      const creds = getCredentials();
+      if (!creds) return;
+
+      const { idInstance, apiTokenInstance } = creds;
+      const prefix = idInstance.slice(0, 4);
+
+      // Пробуем персональный хост инстанса (актуальный формат GREEN-API), при сетевой ошибке — общий хост
+      const hosts = /^\d{4,}$/.test(prefix)
+        ? [`https://${prefix}.api.greenapi.com`, 'https://api.green-api.com']
+        : ['https://api.green-api.com'];
+
+      const options = { method: httpMethod };
+      if (payload) {
+        options.headers = { 'Content-Type': 'application/json' };
+        options.body = JSON.stringify(payload);
+      }
+
+      setLoading(true);
+      let lastError = null;
+
+      for (const host of hosts) {
+        const url = `${host}/waInstance${encodeURIComponent(idInstance)}/${methodName}/${encodeURIComponent(apiTokenInstance)}`;
+        try {
+          const res = await fetch(url, options);
+          const rawText = await res.text();
+
+          try {
+            const parsed = JSON.parse(rawText);
+            showResponse(parsed);
+          } catch {
+            showResponse({
+              status: res.status,
+              statusText: res.statusText,
+              body: rawText || 'Пустой ответ'
+            });
+          }
+          setLoading(false);
+          return;
+        } catch (err) {
+          lastError = err;
+        }
+      }
+
+      showResponse({
+        error: 'Ошибка сети при обращении к GREEN-API',
+        details: lastError ? lastError.message : 'Неизвестная ошибка'
+      });
+      setLoading(false);
+    }
+
+    function getSettings() {
+      callGreenApi('getSettings', 'GET');
+    }
+
+    function getStateInstance() {
+      callGreenApi('getStateInstance', 'GET');
+    }
+
+    function sendMessage() {
+      const chatId = formatChatId(document.getElementById('msgPhone').value);
+      const message = document.getElementById('msgText').value.trim();
+
+      if (!chatId || !message) {
+        showResponse({ error: 'Укажите номер телефона и текст сообщения' });
+        return;
+      }
+
+      callGreenApi('sendMessage', 'POST', { chatId, message });
+    }
+
+    function sendFileByUrl() {
+      const chatId = formatChatId(document.getElementById('filePhone').value);
+      const urlFile = document.getElementById('fileUrl').value.trim();
+
+      if (!chatId || !urlFile) {
+        showResponse({ error: 'Укажите номер телефона и ссылку на файл' });
+        return;
+      }
+
+      callGreenApi('sendFileByUrl', 'POST', {
+        chatId,
+        urlFile,
+        fileName: extractFileName(urlFile)
+      });
+    }
+  </script>
+</body>
+</html>
